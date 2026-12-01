@@ -13,6 +13,7 @@ type ClaudeMetadata struct {
 type ClaudeMediaMessage struct {
 	Type        string               `json:"type"`
 	Text        string               `json:"text,omitempty"`
+	Thinking    string               `json:"thinking,omitempty"`
 	Source      *ClaudeMessageSource `json:"source,omitempty"`
 	Usage       *ClaudeUsage         `json:"usage,omitempty"`
 	StopReason  *string              `json:"stop_reason,omitempty"`
@@ -63,6 +64,7 @@ type ClaudeRequest struct {
 	TopP              float64                `json:"top_p,omitempty"`
 	TopK              int                    `json:"top_k,omitempty"`
 	ToolChoice        any                    `json:"tool_choice,omitempty"`
+	Thinking          any                    `json:"thinking,omitempty"`
 }
 
 func (r *ClaudeRequest) UnmarshalJSON(data []byte) error {

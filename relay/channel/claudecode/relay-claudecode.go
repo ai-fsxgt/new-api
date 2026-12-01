@@ -111,9 +111,39 @@ func stopReasonClaude2OpenAI(reason string) string {
 	case "end_turn":
 		return "stop"
 	case "max_tokens":
-		return "max_tokens"
+		return "length"
+	case "tool_use":
+		return "tool_calls"
 	default:
 		return reason
+	}
+}
+
+func reasoningRawMessage(text string) *json.RawMessage {
+	raw, _ := json.Marshal(text)
+	msg := json.RawMessage(raw)
+	return &msg
+}
+
+// Claude 协议要求强制调用工具时关闭 thinking，否则上游会忽略强制要求。
+func applyToolChoiceOpenAI2Claude(claudeRequest *ClaudeRequest, toolChoice any) {
+	switch choice := toolChoice.(type) {
+	case string:
+		switch choice {
+		case "auto":
+			claudeRequest.ToolChoice = map[string]any{"type": "auto"}
+		case "none":
+			claudeRequest.ToolChoice = map[string]any{"type": "none"}
+		case "required":
+			claudeRequest.ToolChoice = map[string]any{"type": "any"}
+			claudeRequest.Thinking = map[string]any{"type": "disabled"}
+		}
+	case map[string]any:
+		function, _ := choice["function"].(map[string]any)
+		if name, _ := function["name"].(string); name != "" {
+			claudeRequest.ToolChoice = map[string]any{"type": "tool", "name": name}
+			claudeRequest.Thinking = map[string]any{"type": "disabled"}
+		}
 	}
 }
 
@@ -181,23 +211,20 @@ func RequestOpenAI2ClaudeMessage(textRequest dto.GeneralOpenAIRequest, info *rel
 	claudeTools := make([]Tool, 0, len(textRequest.Tools))
 
 	for _, tool := range textRequest.Tools {
-		if params, ok := tool.Function.Parameters.(map[string]any); ok {
-			claudeTool := Tool{
-				Name:        tool.Function.Name,
-				Description: tool.Function.Description,
-			}
-			claudeTool.InputSchema = make(map[string]interface{})
-			claudeTool.InputSchema["type"] = params["type"].(string)
-			claudeTool.InputSchema["properties"] = params["properties"]
-			claudeTool.InputSchema["required"] = params["required"]
-			for s, a := range params {
-				if s == "type" || s == "properties" || s == "required" {
-					continue
-				}
-				claudeTool.InputSchema[s] = a
-			}
-			claudeTools = append(claudeTools, claudeTool)
+		inputSchema := map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
 		}
+		if params, ok := tool.Function.Parameters.(map[string]any); ok {
+			for s, a := range params {
+				inputSchema[s] = a
+			}
+		}
+		claudeTools = append(claudeTools, Tool{
+			Name:        tool.Function.Name,
+			Description: tool.Function.Description,
+			InputSchema: inputSchema,
+		})
 	}
 
 	claudeRequest := ClaudeRequest{
@@ -212,6 +239,9 @@ func RequestOpenAI2ClaudeMessage(textRequest dto.GeneralOpenAIRequest, info *rel
 	}
 	if claudeRequest.MaxTokens == 0 {
 		claudeRequest.MaxTokens = 64000
+	}
+	if len(claudeTools) > 0 {
+		applyToolChoiceOpenAI2Claude(&claudeRequest, textRequest.ToolChoice)
 	}
 	if isFixedSamplingModel(claudeRequest.Model) {
 		claudeRequest.Temperature = nil
@@ -236,9 +266,9 @@ func RequestOpenAI2ClaudeMessage(textRequest dto.GeneralOpenAIRequest, info *rel
 	lastMessage := dto.Message{
 		Role: "tool",
 	}
-	for i, message := range textRequest.Messages {
+	for _, message := range textRequest.Messages {
 		if message.Role == "" {
-			textRequest.Messages[i].Role = "user"
+			message.Role = "user"
 		}
 		fmtMessage := dto.Message{
 			Role:    message.Role,
@@ -252,7 +282,7 @@ func RequestOpenAI2ClaudeMessage(textRequest dto.GeneralOpenAIRequest, info *rel
 		}
 		if lastMessage.Role == message.Role && lastMessage.Role != "tool" {
 			if lastMessage.IsStringContent() && message.IsStringContent() {
-				content, _ := json.Marshal(strings.Trim(fmt.Sprintf("%s %s", lastMessage.StringContent(), message.StringContent()), "\""))
+				content, _ := json.Marshal(lastMessage.StringContent() + " " + message.StringContent())
 				fmtMessage.Content = content
 				// delete last message
 				formatMessages = formatMessages[:len(formatMessages)-1]
@@ -418,7 +448,8 @@ func RequestOpenAI2ClaudeMessage(textRequest dto.GeneralOpenAIRequest, info *rel
 	return &claudeRequest, nil
 }
 
-func StreamResponseClaude2OpenAI(reqMode int, claudeResponse *ClaudeResponse) (*dto.ChatCompletionsStreamResponse, *ClaudeUsage) {
+// toolIndexes 记录 Claude 内容块序号到 OpenAI 工具调用序号的映射，需在同一次流式响应内复用。
+func StreamResponseClaude2OpenAI(reqMode int, claudeResponse *ClaudeResponse, toolIndexes map[int]int) (*dto.ChatCompletionsStreamResponse, *ClaudeUsage) {
 	var response dto.ChatCompletionsStreamResponse
 	var claudeUsage *ClaudeUsage
 	response.Object = "chat.completion.chunk"
@@ -443,28 +474,37 @@ func StreamResponseClaude2OpenAI(reqMode int, claudeResponse *ClaudeResponse) (*
 			if claudeResponse.ContentBlock != nil {
 				//choice.Delta.SetContentString(claudeResponse.ContentBlock.Text)
 				if claudeResponse.ContentBlock.Type == "tool_use" {
-					tools = append(tools, dto.ToolCall{
+					toolCall := dto.ToolCall{
 						ID:   claudeResponse.ContentBlock.Id,
 						Type: "function",
 						Function: dto.FunctionCall{
 							Name:      claudeResponse.ContentBlock.Name,
 							Arguments: "",
 						},
-					})
+					}
+					toolIndex := len(toolIndexes)
+					toolIndexes[claudeResponse.Index] = toolIndex
+					toolCall.SetIndex(toolIndex)
+					tools = append(tools, toolCall)
 				}
 			} else {
 				return nil, nil
 			}
 		} else if claudeResponse.Type == "content_block_delta" {
 			if claudeResponse.Delta != nil {
-				choice.Index = claudeResponse.Index
 				choice.Delta.SetContentString(claudeResponse.Delta.Text)
+				if claudeResponse.Delta.Type == "thinking_delta" {
+					choice.Delta.ReasoningContent = reasoningRawMessage(claudeResponse.Delta.Thinking)
+					choice.Delta.EnsureReasoningCompatibility()
+				}
 				if claudeResponse.Delta.Type == "input_json_delta" {
-					tools = append(tools, dto.ToolCall{
+					toolCall := dto.ToolCall{
 						Function: dto.FunctionCall{
 							Arguments: claudeResponse.Delta.PartialJson,
 						},
-					})
+					}
+					toolCall.SetIndex(toolIndexes[claudeResponse.Index])
+					tools = append(tools, toolCall)
 				}
 			}
 		} else if claudeResponse.Type == "message_delta" {
@@ -499,8 +539,14 @@ func ResponseClaude2OpenAI(reqMode int, claudeResponse *ClaudeResponse) *dto.Ope
 		Created: common.GetTimestamp(),
 	}
 	var responseText string
-	if len(claudeResponse.Content) > 0 {
-		responseText = claudeResponse.Content[0].Text
+	var reasoningText string
+	for _, block := range claudeResponse.Content {
+		switch block.Type {
+		case "text":
+			responseText += block.Text
+		case "thinking":
+			reasoningText += block.Thinking
+		}
 	}
 	tools := make([]dto.ToolCall, 0)
 	if reqMode == RequestModeCompletion {
@@ -539,6 +585,10 @@ func ResponseClaude2OpenAI(reqMode int, claudeResponse *ClaudeResponse) *dto.Ope
 		FinishReason: stopReasonClaude2OpenAI(claudeResponse.StopReason),
 	}
 	choice.SetStringContent(responseText)
+	if reasoningText != "" {
+		choice.Message.ReasoningContent = reasoningRawMessage(reasoningText)
+		choice.Message.EnsureReasoningCompatibility()
+	}
 	if len(tools) > 0 {
 		choice.Message.SetToolCalls(tools)
 	}
@@ -562,6 +612,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		c.Request.URL.Path == "/api/channel/test" ||
 		strings.Contains(c.Request.URL.Path, "/channel/test/")
 	streamStarted := false
+	toolIndexes := make(map[int]int)
 
 	if isTestRequest {
 		fmt.Printf("[ClaudeCode] Detected test request, will collect response\n")
@@ -611,7 +662,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 			return openaiErr, nil
 		}
 
-		response, claudeUsage := StreamResponseClaude2OpenAI(requestMode, &claudeResponse)
+		response, claudeUsage := StreamResponseClaude2OpenAI(requestMode, &claudeResponse, toolIndexes)
 		if response == nil {
 			continue
 		}
