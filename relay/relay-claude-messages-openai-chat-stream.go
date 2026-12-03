@@ -203,6 +203,7 @@ streamReadLoop:
 				usage.PromptTokens = chunk.Usage.PromptTokens
 				usage.CompletionTokens = chunk.Usage.CompletionTokens
 				usage.TotalTokens = chunk.Usage.TotalTokens
+				usage.PromptTokensDetails.CachedTokens = chunk.Usage.PromptTokensDetails.CachedTokens
 			}
 
 			for _, choice := range chunk.Choices {

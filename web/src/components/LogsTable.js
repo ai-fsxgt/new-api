@@ -185,6 +185,29 @@ function renderFirstUseTime(type) {
   }
 }
 
+function renderCache(record) {
+  const other = getLogOther(record.other);
+  const cacheTokens = other?.cache_tokens;
+  const cacheCreationTokens = other?.cache_creation_tokens;
+  if (!cacheTokens && !cacheCreationTokens) {
+    return null;
+  }
+  return (
+    <Space>
+      {cacheTokens > 0 && (
+        <Tag color='green' shape='circle' size='large'>
+          {cacheTokens}
+        </Tag>
+      )}
+      {cacheCreationTokens > 0 && (
+        <Tag color='blue' shape='circle' size='large'>
+          +{cacheCreationTokens}
+        </Tag>
+      )}
+    </Space>
+  );
+}
+
 function renderOutputSpeed(record) {
   if (!record.is_stream || record.completion_tokens <= 0) {
     return null;
@@ -355,6 +378,11 @@ const LogsTable = () => {
           <></>
         );
       },
+    },
+    {
+      title: '缓存',
+      dataIndex: 'cache',
+      render: (text, record) => renderCache(record),
     },
     {
       title: (

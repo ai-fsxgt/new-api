@@ -333,6 +333,10 @@ func parseUsageFromResponseCompleted(evt map[string]any) *dto.Usage {
 	if !ok {
 		return nil
 	}
+	return usageFromMap(usageObj)
+}
+
+func usageFromMap(usageObj map[string]any) *dto.Usage {
 	p := intFromAny(usageObj["input_tokens"])
 	c := intFromAny(usageObj["output_tokens"])
 	t := intFromAny(usageObj["total_tokens"])
@@ -342,7 +346,11 @@ func parseUsageFromResponseCompleted(evt map[string]any) *dto.Usage {
 	if p == 0 && c == 0 && t == 0 {
 		return nil
 	}
-	return &dto.Usage{PromptTokens: p, CompletionTokens: c, TotalTokens: t}
+	usage := &dto.Usage{PromptTokens: p, CompletionTokens: c, TotalTokens: t}
+	if details, ok := usageObj["input_tokens_details"].(map[string]any); ok {
+		usage.PromptTokensDetails.CachedTokens = intFromAny(details["cached_tokens"])
+	}
+	return usage
 }
 
 func tryParseUsageFromBody(body []byte) *dto.Usage {
@@ -371,16 +379,7 @@ func tryParseUsageFromBody(body []byte) *dto.Usage {
 		return nil
 	}
 	if usageObj, ok := obj["usage"].(map[string]any); ok {
-		p := intFromAny(usageObj["input_tokens"])
-		c := intFromAny(usageObj["output_tokens"])
-		t := intFromAny(usageObj["total_tokens"])
-		if t == 0 {
-			t = p + c
-		}
-		if p == 0 && c == 0 && t == 0 {
-			return nil
-		}
-		return &dto.Usage{PromptTokens: p, CompletionTokens: c, TotalTokens: t}
+		return usageFromMap(usageObj)
 	}
 	return nil
 }

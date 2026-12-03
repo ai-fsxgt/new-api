@@ -139,6 +139,9 @@ func nonStreamOpenAIChatToClaude(c *gin.Context, resp *http.Response, info *rela
 		PromptTokens:     openaiResp.Usage.PromptTokens,
 		CompletionTokens: openaiResp.Usage.CompletionTokens,
 		TotalTokens:      openaiResp.Usage.TotalTokens,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CachedTokens: openaiResp.Usage.PromptTokensDetails.CachedTokens,
+		},
 	}
 	if usage.PromptTokens == 0 {
 		usage.PromptTokens = info.PromptTokens

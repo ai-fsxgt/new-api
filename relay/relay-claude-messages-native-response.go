@@ -439,6 +439,8 @@ func streamClaudeCodePassthrough(c *gin.Context, resp *http.Response, info *rela
 		if claudeResp.Type == "message_start" && claudeResp.Message != nil {
 			info.UpstreamModelName = claudeResp.Message.Model
 			usage.PromptTokens = claudeResp.Message.Usage.InputTokens
+			usage.PromptTokensDetails.CachedTokens = claudeResp.Message.Usage.CacheReadInputTokens
+			usage.PromptTokensDetails.CachedCreationTokens = claudeResp.Message.Usage.CacheCreationInputTokens
 		} else if claudeResp.Type == "content_block_delta" && claudeResp.Delta != nil {
 			responseText.WriteString(claudeResp.Delta.Text)
 		} else if claudeResp.Type == "message_delta" {
@@ -496,6 +498,10 @@ func nonStreamClaudeCodePassthrough(c *gin.Context, resp *http.Response, info *r
 		PromptTokens:     claudeResp.Usage.InputTokens,
 		CompletionTokens: claudeResp.Usage.OutputTokens,
 		TotalTokens:      claudeResp.Usage.InputTokens + claudeResp.Usage.OutputTokens,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CachedTokens:         claudeResp.Usage.CacheReadInputTokens,
+			CachedCreationTokens: claudeResp.Usage.CacheCreationInputTokens,
+		},
 	}
 	if usage.PromptTokens == 0 {
 		usage.PromptTokens = info.PromptTokens

@@ -435,6 +435,8 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 				responseId = claudeResponse.Message.Id
 				info.UpstreamModelName = claudeResponse.Message.Model
 				usage.PromptTokens = claudeUsage.InputTokens
+				usage.PromptTokensDetails.CachedTokens = claudeUsage.CacheReadInputTokens
+				usage.PromptTokensDetails.CachedCreationTokens = claudeUsage.CacheCreationInputTokens
 			} else if claudeResponse.Type == "content_block_delta" {
 				responseText += claudeResponse.Delta.Text
 			} else if claudeResponse.Type == "message_delta" {
@@ -518,6 +520,8 @@ func ClaudeHandler(c *gin.Context, resp *http.Response, requestMode int, info *r
 		usage.PromptTokens = claudeResponse.Usage.InputTokens
 		usage.CompletionTokens = claudeResponse.Usage.OutputTokens
 		usage.TotalTokens = claudeResponse.Usage.InputTokens + claudeResponse.Usage.OutputTokens
+		usage.PromptTokensDetails.CachedTokens = claudeResponse.Usage.CacheReadInputTokens
+		usage.PromptTokensDetails.CachedCreationTokens = claudeResponse.Usage.CacheCreationInputTokens
 	}
 	fullTextResponse.Usage = usage
 	jsonResponse, err := json.Marshal(fullTextResponse)
