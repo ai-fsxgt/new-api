@@ -22,6 +22,7 @@ import {
   Tag,
   Tooltip
 } from '@douyinfe/semi-ui';
+import { IconHelpCircle } from '@douyinfe/semi-icons';
 import { ITEMS_PER_PAGE } from '../constants';
 import {
   renderAudioModelPrice,
@@ -184,6 +185,29 @@ function renderFirstUseTime(type) {
   }
 }
 
+function renderOutputSpeed(record) {
+  if (!record.is_stream || record.completion_tokens <= 0) {
+    return null;
+  }
+  const frt = getLogOther(record.other).frt;
+  if (!frt) {
+    return null;
+  }
+  const outputSeconds = record.use_time - frt / 1000;
+  if (outputSeconds <= 0) {
+    return null;
+  }
+  const speed = Math.round(record.completion_tokens / outputSeconds);
+  return (
+    <span>
+      ≈{speed}{' '}
+      <span style={{ fontSize: 12, color: 'var(--semi-color-text-2)' }}>
+        tok/s
+      </span>
+    </span>
+  );
+}
+
 const LogsTable = () => {
   const columns = [
     {
@@ -310,7 +334,7 @@ const LogsTable = () => {
       },
     },
     {
-      title: '提示',
+      title: '输入',
       dataIndex: 'prompt_tokens',
       render: (text, record, index) => {
         return record.type === 0 || record.type === 2 ? (
@@ -321,7 +345,7 @@ const LogsTable = () => {
       },
     },
     {
-      title: '补全',
+      title: '输出',
       dataIndex: 'completion_tokens',
       render: (text, record, index) => {
         return parseInt(text) > 0 &&
@@ -331,6 +355,18 @@ const LogsTable = () => {
           <></>
         );
       },
+    },
+    {
+      title: (
+        <Space spacing={4}>
+          速度
+          <Tooltip content='输出速度 = 输出 tokens ÷（总用时 − 首字时间），仅统计流式请求。总用时按整秒记录，结果为近似值。'>
+            <IconHelpCircle />
+          </Tooltip>
+        </Space>
+      ),
+      dataIndex: 'speed',
+      render: (text, record) => renderOutputSpeed(record),
     },
     {
       title: '重试',
