@@ -438,14 +438,14 @@ func streamClaudeCodePassthrough(c *gin.Context, resp *http.Response, info *rela
 		streamStarted = true
 		if claudeResp.Type == "message_start" && claudeResp.Message != nil {
 			info.UpstreamModelName = claudeResp.Message.Model
-			usage.PromptTokens = claudeResp.Message.Usage.InputTokens
+			usage.PromptTokens = claudeResp.Message.Usage.InputTokens + claudeResp.Message.Usage.CacheReadInputTokens + claudeResp.Message.Usage.CacheCreationInputTokens
 			usage.PromptTokensDetails.CachedTokens = claudeResp.Message.Usage.CacheReadInputTokens
 			usage.PromptTokensDetails.CachedCreationTokens = claudeResp.Message.Usage.CacheCreationInputTokens
 		} else if claudeResp.Type == "content_block_delta" && claudeResp.Delta != nil {
 			responseText.WriteString(claudeResp.Delta.Text)
 		} else if claudeResp.Type == "message_delta" {
 			usage.CompletionTokens = claudeResp.Usage.OutputTokens
-			usage.TotalTokens = claudeResp.Usage.InputTokens + claudeResp.Usage.OutputTokens
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -494,10 +494,11 @@ func nonStreamClaudeCodePassthrough(c *gin.Context, resp *http.Response, info *r
 	if claudeResp.Model != "" {
 		info.UpstreamModelName = claudeResp.Model
 	}
+	promptTokens := claudeResp.Usage.InputTokens + claudeResp.Usage.CacheReadInputTokens + claudeResp.Usage.CacheCreationInputTokens
 	usage := &dto.Usage{
-		PromptTokens:     claudeResp.Usage.InputTokens,
+		PromptTokens:     promptTokens,
 		CompletionTokens: claudeResp.Usage.OutputTokens,
-		TotalTokens:      claudeResp.Usage.InputTokens + claudeResp.Usage.OutputTokens,
+		TotalTokens:      promptTokens + claudeResp.Usage.OutputTokens,
 		PromptTokensDetails: dto.InputTokenDetails{
 			CachedTokens:         claudeResp.Usage.CacheReadInputTokens,
 			CachedCreationTokens: claudeResp.Usage.CacheCreationInputTokens,

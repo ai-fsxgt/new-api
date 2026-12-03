@@ -341,7 +341,9 @@ func postConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelN
 		extraContent += "  ，（可能是请求出错）"
 	}
 	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
-	promptTokens := usage.PromptTokens
+	// 缓存读取与缓存创建的 tokens 不计费
+	// 部分上游的 prompt_tokens 不含缓存却仍返回 cached_tokens，相减可能为负
+	promptTokens := max(usage.PromptTokens-usage.PromptTokensDetails.CachedTokens-usage.PromptTokensDetails.CachedCreationTokens, 0)
 	completionTokens := usage.CompletionTokens
 
 	tokenName := ctx.GetString("token_name")

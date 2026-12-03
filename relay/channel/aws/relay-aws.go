@@ -95,10 +95,11 @@ func awsHandler(c *gin.Context, info *relaycommon.RelayInfo, requestMode int) (*
 	}
 
 	openaiResp := claude.ResponseClaude2OpenAI(requestMode, claudeResponse)
+	promptTokens := claudeResponse.Usage.InputTokens + claudeResponse.Usage.CacheReadInputTokens + claudeResponse.Usage.CacheCreationInputTokens
 	usage := relaymodel.Usage{
-		PromptTokens:     claudeResponse.Usage.InputTokens,
+		PromptTokens:     promptTokens,
 		CompletionTokens: claudeResponse.Usage.OutputTokens,
-		TotalTokens:      claudeResponse.Usage.InputTokens + claudeResponse.Usage.OutputTokens,
+		TotalTokens:      promptTokens + claudeResponse.Usage.OutputTokens,
 		PromptTokensDetails: relaymodel.InputTokenDetails{
 			CachedTokens:         claudeResponse.Usage.CacheReadInputTokens,
 			CachedCreationTokens: claudeResponse.Usage.CacheCreationInputTokens,
@@ -177,6 +178,7 @@ func awsStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 				usage.CompletionTokens += claudeUsage.OutputTokens
 			}
 			if claudeResp.Type == "message_start" {
+				usage.PromptTokens += claudeUsage.CacheReadInputTokens + claudeUsage.CacheCreationInputTokens
 				usage.PromptTokensDetails.CachedTokens = claudeUsage.CacheReadInputTokens
 				usage.PromptTokensDetails.CachedCreationTokens = claudeUsage.CacheCreationInputTokens
 			}

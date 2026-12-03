@@ -434,14 +434,14 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 				// message_start, 获取usage
 				responseId = claudeResponse.Message.Id
 				info.UpstreamModelName = claudeResponse.Message.Model
-				usage.PromptTokens = claudeUsage.InputTokens
+				usage.PromptTokens = claudeUsage.InputTokens + claudeUsage.CacheReadInputTokens + claudeUsage.CacheCreationInputTokens
 				usage.PromptTokensDetails.CachedTokens = claudeUsage.CacheReadInputTokens
 				usage.PromptTokensDetails.CachedCreationTokens = claudeUsage.CacheCreationInputTokens
 			} else if claudeResponse.Type == "content_block_delta" {
 				responseText += claudeResponse.Delta.Text
 			} else if claudeResponse.Type == "message_delta" {
 				usage.CompletionTokens = claudeUsage.OutputTokens
-				usage.TotalTokens = claudeUsage.InputTokens + claudeUsage.OutputTokens
+				usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 			} else if claudeResponse.Type == "content_block_start" {
 
 			} else {
@@ -466,7 +466,9 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 			usage.PromptTokens = info.PromptTokens
 		}
 		if usage.CompletionTokens == 0 {
-			usage, _ = service.ResponseText2Usage(responseText, info.UpstreamModelName, usage.PromptTokens)
+			u, _ := service.ResponseText2Usage(responseText, info.UpstreamModelName, usage.PromptTokens)
+			usage.CompletionTokens = u.CompletionTokens
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 		}
 	}
 	if info.ShouldIncludeUsage {
@@ -517,9 +519,9 @@ func ClaudeHandler(c *gin.Context, resp *http.Response, requestMode int, info *r
 		usage.CompletionTokens = completionTokens
 		usage.TotalTokens = info.PromptTokens + completionTokens
 	} else {
-		usage.PromptTokens = claudeResponse.Usage.InputTokens
+		usage.PromptTokens = claudeResponse.Usage.InputTokens + claudeResponse.Usage.CacheReadInputTokens + claudeResponse.Usage.CacheCreationInputTokens
 		usage.CompletionTokens = claudeResponse.Usage.OutputTokens
-		usage.TotalTokens = claudeResponse.Usage.InputTokens + claudeResponse.Usage.OutputTokens
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 		usage.PromptTokensDetails.CachedTokens = claudeResponse.Usage.CacheReadInputTokens
 		usage.PromptTokensDetails.CachedCreationTokens = claudeResponse.Usage.CacheCreationInputTokens
 	}
