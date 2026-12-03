@@ -439,7 +439,7 @@ const LogsTable = () => {
                 },
               }}
             >
-              {text}
+              {record.type === 5 && <Tag color='red'>错误</Tag>} {text}
             </Paragraph>
           );
         }
@@ -639,6 +639,18 @@ const LogsTable = () => {
         key: '日志详情',
         value: logs[i].content,
       })
+      if (logs[i].type === 5) {
+        expandDataLocal.push({
+          key: '错误状态',
+          value: `状态码 ${other.status_code}，错误类型 ${other.error_type || 'unknown'}，${other.local ? '本地错误' : other.final ? '最终失败' : '已重试其他渠道'}`,
+        });
+        if (other.admin_info?.error_message) {
+          expandDataLocal.push({
+            key: '错误信息',
+            value: other.admin_info.error_message,
+          });
+        }
+      }
       if (logs[i].type === 2) {
         let content = '';
         if (other?.ws || other?.audio) {
@@ -714,7 +726,7 @@ const LogsTable = () => {
     localStorage.setItem('page-size', size + '');
     setPageSize(size);
     setActivePage(1);
-    loadLogs(activePage, size)
+    loadLogs(activePage, size, logType)
       .then()
       .catch((reason) => {
         showError(reason);
@@ -812,6 +824,21 @@ const LogsTable = () => {
                 onChange={(value) => handleInputChange(value, 'group')}
               />
             )}
+            <Form.Select
+              field='log_type'
+              label='日志类型'
+              style={{ width: 176 }}
+              initValue={logType}
+              optionList={[
+                { label: '全部', value: 0 },
+                { label: '消费', value: 2 },
+                { label: '错误', value: 5 },
+                { label: '充值', value: 1 },
+                { label: '管理', value: 3 },
+                { label: '系统', value: 4 },
+              ]}
+              onChange={(value) => setLogType(value)}
+            />
             <Form.DatePicker
               field='start_timestamp'
               label='起始时间'

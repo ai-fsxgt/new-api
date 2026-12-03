@@ -212,10 +212,6 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
-	err = DB.AutoMigrate(&QuotaData{})
-	if err != nil {
-		return err
-	}
 	err = DB.AutoMigrate(&Task{})
 	if err != nil {
 		return err

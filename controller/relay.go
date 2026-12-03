@@ -19,6 +19,7 @@ import (
 	"one-api/service"
 	"one-api/setting"
 	"strings"
+	"time"
 )
 
 func relayHandler(c *gin.Context, relayMode int) *dto.OpenAIErrorWithStatusCode {
@@ -119,8 +120,11 @@ func Relay(c *gin.Context) {
 		if err != nil {
 			common.LogError(c, err.Error())
 			openaiErr = service.OpenAIErrorWrapperLocal(err, "get_channel_failed", http.StatusInternalServerError)
+			service.RecordRelayErrorLog(c, 0, originalModel, time.Now(), openaiErr, true, false)
 			break
 		}
+
+		attemptStart := time.Now()
 
 		openaiErr = relayRequest(c, relayMode, channel)
 
@@ -129,6 +133,7 @@ func Relay(c *gin.Context) {
 		}
 
 		canRetry := shouldRetry(c, openaiErr, common.RetryTimes-i)
+		service.RecordRelayErrorLog(c, channel.Id, originalModel, attemptStart, openaiErr, !canRetry, openaiErr.LocalError)
 		go processChannelError(requestId, group, channel.Id, channel.Type, channel.Name, originalModel, relayMode, channel.GetAutoBan(), openaiErr, !canRetry)
 
 		if !canRetry {
@@ -221,8 +226,11 @@ func WssRelay(c *gin.Context) {
 		if err != nil {
 			common.LogError(c, err.Error())
 			openaiErr = service.OpenAIErrorWrapperLocal(err, "get_channel_failed", http.StatusInternalServerError)
+			service.RecordRelayErrorLog(c, 0, originalModel, time.Now(), openaiErr, true, false)
 			break
 		}
+
+		attemptStart := time.Now()
 
 		openaiErr = wssRequest(c, ws, relayMode, channel)
 
@@ -231,6 +239,7 @@ func WssRelay(c *gin.Context) {
 		}
 
 		canRetry := shouldRetry(c, openaiErr, common.RetryTimes-i)
+		service.RecordRelayErrorLog(c, channel.Id, originalModel, attemptStart, openaiErr, !canRetry, openaiErr.LocalError)
 		go processChannelError(requestId, group, channel.Id, channel.Type, channel.Name, originalModel, relayMode, channel.GetAutoBan(), openaiErr, !canRetry)
 
 		if !canRetry {

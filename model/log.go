@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
 )
 
@@ -39,6 +38,7 @@ const (
 	LogTypeConsume
 	LogTypeManage
 	LogTypeSystem
+	LogTypeError
 )
 
 func formatUserLogs(logs []*Log) {
@@ -55,15 +55,20 @@ func formatUserLogs(logs []*Log) {
 	}
 }
 
+// excludeRetriedErrorLogs 排除重试前失败的渠道调用，这类记录只对管理员可见
+func excludeRetriedErrorLogs(tx *gorm.DB) *gorm.DB {
+	return tx.Where("NOT (logs.type = ? AND logs.other LIKE ?)", LogTypeError, `%"final":false%`)
+}
+
 func GetLogByKey(key string) (logs []*Log, err error) {
 	if os.Getenv("LOG_SQL_DSN") != "" {
 		var tk Token
 		if err = DB.Model(&Token{}).Where(keyCol+"=?", strings.TrimPrefix(key, "sk-")).First(&tk).Error; err != nil {
 			return nil, err
 		}
-		err = LOG_DB.Model(&Log{}).Where("token_id=?", tk.Id).Find(&logs).Error
+		err = LOG_DB.Model(&Log{}).Scopes(excludeRetriedErrorLogs).Where("token_id=?", tk.Id).Find(&logs).Error
 	} else {
-		err = LOG_DB.Joins("left join tokens on tokens.id = logs.token_id").Where("tokens.key = ?", strings.TrimPrefix(key, "sk-")).Find(&logs).Error
+		err = LOG_DB.Joins("left join tokens on tokens.id = logs.token_id").Scopes(excludeRetriedErrorLogs).Where("tokens.key = ?", strings.TrimPrefix(key, "sk-")).Find(&logs).Error
 	}
 	formatUserLogs(logs)
 	return logs, err
@@ -118,10 +123,30 @@ func RecordConsumeLog(ctx context.Context, userId int, channelId int, promptToke
 	if err != nil {
 		common.LogError(ctx, "failed to record log: "+err.Error())
 	}
-	if common.DataExportEnabled {
-		gopool.Go(func() {
-			LogQuotaData(userId, username, modelName, group, quota, common.GetTimestamp(), promptTokens+completionTokens)
-		})
+}
+
+func RecordErrorLog(userId int, channelId int, modelName string, tokenName string, tokenId int, group string,
+	useTimeSeconds int, content string, other map[string]interface{}) {
+	if !common.LogConsumeEnabled {
+		return
+	}
+	username, _ := GetUsernameById(userId, false)
+	log := &Log{
+		UserId:    userId,
+		Username:  username,
+		CreatedAt: common.GetTimestamp(),
+		Type:      LogTypeError,
+		Content:   content,
+		TokenName: tokenName,
+		ModelName: modelName,
+		ChannelId: channelId,
+		TokenId:   tokenId,
+		UseTime:   useTimeSeconds,
+		Group:     group,
+		Other:     common.MapToJsonStr(other),
+	}
+	if err := LOG_DB.Create(log).Error; err != nil {
+		common.SysError("failed to record error log: " + err.Error())
 	}
 }
 
@@ -178,6 +203,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 
 	tx = tx.Joins("LEFT JOIN channels ON logs.channel_id = channels.id")
 	tx = tx.Select("logs.*, channels.name as channel_name")
+	tx = tx.Scopes(excludeRetriedErrorLogs)
 
 	if modelName != "" {
 		tx = tx.Where("logs.model_name like ?", modelName)
@@ -209,7 +235,7 @@ func SearchAllLogs(keyword string) (logs []*Log, err error) {
 }
 
 func SearchUserLogs(userId int, keyword string) (logs []*Log, err error) {
-	err = LOG_DB.Where("user_id = ? and type = ?", userId, keyword).Order("id desc").Limit(common.MaxRecentItems).Find(&logs).Error
+	err = LOG_DB.Model(&Log{}).Scopes(excludeRetriedErrorLogs).Where("user_id = ? and type = ?", userId, keyword).Order("id desc").Limit(common.MaxRecentItems).Find(&logs).Error
 	formatUserLogs(logs)
 	return logs, err
 }

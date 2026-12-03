@@ -116,11 +116,11 @@ func Distribute() func(c *gin.Context) {
 						message = "数据库一致性已被破坏，请联系管理员"
 					}
 					// 如果错误，而且渠道为空，说明是没有可用渠道
-					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, message)
+					abortWithNoChannel(c, modelRequest.Model, message)
 					return
 				}
 				if channel == nil {
-					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, fmt.Sprintf("当前分组 %s 下对于模型 %s 无可用渠道（数据库一致性已被破坏）", userGroup, modelRequest.Model))
+					abortWithNoChannel(c, modelRequest.Model, fmt.Sprintf("当前分组 %s 下对于模型 %s 无可用渠道（数据库一致性已被破坏）", userGroup, modelRequest.Model))
 					return
 				}
 			}
@@ -129,6 +129,15 @@ func Distribute() func(c *gin.Context) {
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		c.Next()
 	}
+}
+
+// abortWithNoChannel 返回无可用渠道错误，并记为一次最终失败的请求
+func abortWithNoChannel(c *gin.Context, modelName string, message string) {
+	service.RecordRelayErrorLog(c, 0, modelName, time.Now(), &dto.OpenAIErrorWithStatusCode{
+		Error:      dto.OpenAIError{Message: message, Type: "new_api_error"},
+		StatusCode: http.StatusServiceUnavailable,
+	}, true, false)
+	abortWithOpenAiMessage(c, http.StatusServiceUnavailable, message)
 }
 
 func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {

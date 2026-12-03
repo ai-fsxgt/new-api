@@ -1,67 +1,66 @@
 package controller
 
 import (
-	"github.com/gin-gonic/gin"
+	"errors"
 	"net/http"
 	"one-api/model"
 	"strconv"
 	"strings"
+
+	"github.com/gin-gonic/gin"
 )
 
-func GetAllQuotaDates(c *gin.Context) {
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	username := c.Query("username")
-	group := c.Query("group")
-	tokenId, _ := strconv.Atoi(c.Query("token_id"))
-	usePromptCompletion, _ := strconv.ParseBool(c.DefaultQuery("use_prompt_completion", "false"))
-	modelNames := parseModelNames(c.Query("model_names"))
-	dates, err := model.GetAllQuotaDates(startTimestamp, endTimestamp, username, group, tokenId, usePromptCompletion, modelNames)
+const maxDashboardRangeSeconds = 31 * 86400
+
+func GetDashboard(c *gin.Context) {
+	filter, err := parseDashboardFilter(c)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    dates,
-	})
-	return
+	filter.IsAdmin = true
+	filter.Username = c.Query("username")
+	filter.ChannelId, _ = strconv.Atoi(c.Query("channel"))
+	respondDashboard(c, filter)
 }
 
-func GetUserQuotaDates(c *gin.Context) {
-	userId := c.GetInt("id")
+func GetSelfDashboard(c *gin.Context) {
+	filter, err := parseDashboardFilter(c)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	filter.UserId = c.GetInt("id")
+	respondDashboard(c, filter)
+}
+
+func respondDashboard(c *gin.Context, filter model.DashboardFilter) {
+	data, err := model.GetDashboardData(filter)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": data})
+}
+
+func parseDashboardFilter(c *gin.Context) (model.DashboardFilter, error) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	// 判断时间跨度是否超过 1 个月
-	if endTimestamp-startTimestamp > 2592000 {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "时间跨度不能超过 1 个月",
-		})
-		return
+	tzOffset, _ := strconv.ParseInt(c.Query("tz_offset"), 10, 64)
+	if startTimestamp <= 0 || endTimestamp <= startTimestamp {
+		return model.DashboardFilter{}, errors.New("结束时间必须晚于起始时间")
 	}
-	group := c.Query("group")
-	tokenId, _ := strconv.Atoi(c.Query("token_id"))
-	usePromptCompletion, _ := strconv.ParseBool(c.DefaultQuery("use_prompt_completion", "false"))
-	modelNames := parseModelNames(c.Query("model_names"))
-	dates, err := model.GetQuotaDataByUserId(userId, startTimestamp, endTimestamp, group, tokenId, usePromptCompletion, modelNames)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
-		return
+	if endTimestamp-startTimestamp > maxDashboardRangeSeconds {
+		return model.DashboardFilter{}, errors.New("时间跨度不能超过 31 天")
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    dates,
-	})
-	return
+	return model.DashboardFilter{
+		StartTimestamp: startTimestamp,
+		EndTimestamp:   endTimestamp,
+		TokenName:      c.Query("token_name"),
+		Group:          c.Query("group"),
+		ModelNames:     parseModelNames(c.Query("model_names")),
+		TzOffset:       tzOffset,
+	}, nil
 }
 
 func parseModelNames(raw string) []string {
