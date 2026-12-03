@@ -434,12 +434,11 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 				// message_start, 获取usage
 				responseId = claudeResponse.Message.Id
 				info.UpstreamModelName = claudeResponse.Message.Model
-				usage.PromptTokens = claudeUsage.InputTokens + claudeUsage.CacheReadInputTokens + claudeUsage.CacheCreationInputTokens
-				usage.PromptTokensDetails.CachedTokens = claudeUsage.CacheReadInputTokens
-				usage.PromptTokensDetails.CachedCreationTokens = claudeUsage.CacheCreationInputTokens
+				claudeUsage.ApplyInputUsage(usage)
 			} else if claudeResponse.Type == "content_block_delta" {
 				responseText += claudeResponse.Delta.Text
 			} else if claudeResponse.Type == "message_delta" {
+				claudeUsage.ApplyInputUsage(usage)
 				usage.CompletionTokens = claudeUsage.OutputTokens
 				usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 			} else if claudeResponse.Type == "content_block_start" {

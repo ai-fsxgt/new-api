@@ -3,6 +3,7 @@ package claudecode
 import (
 	"encoding/json"
 	"fmt"
+	"one-api/dto"
 	"strings"
 )
 
@@ -221,4 +222,21 @@ type ClaudeUsage struct {
 	OutputTokens             int `json:"output_tokens"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+}
+
+// ApplyInputUsage 逐字段合并输入与缓存用量，输入 tokens 包含缓存部分；
+// 部分兼容上游在 message_start 只给估算值，真实用量放在 message_delta，因此两处都会调用，未携带的字段保留已有值
+func (u *ClaudeUsage) ApplyInputUsage(usage *dto.Usage) {
+	details := &usage.PromptTokensDetails
+	inputTokens := usage.PromptTokens - details.CachedTokens - details.CachedCreationTokens
+	if u.InputTokens > 0 {
+		inputTokens = u.InputTokens
+	}
+	if u.CacheReadInputTokens > 0 {
+		details.CachedTokens = u.CacheReadInputTokens
+	}
+	if u.CacheCreationInputTokens > 0 {
+		details.CachedCreationTokens = u.CacheCreationInputTokens
+	}
+	usage.PromptTokens = inputTokens + details.CachedTokens + details.CachedCreationTokens
 }
