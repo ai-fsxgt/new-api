@@ -243,7 +243,9 @@ const LogsTable = () => {
       className: isAdmin() ? 'tableShow' : 'tableHiddle',
       render: (text, record, index) => {
         return isAdminUser ? (
-          record.type === 0 || record.type === 2 ? (
+          record.type === 0 ||
+          record.type === 2 ||
+          (record.type === 5 && text) ? (
             <div>
               {
                 <Tag
@@ -289,7 +291,7 @@ const LogsTable = () => {
       title: '令牌',
       dataIndex: 'token_name',
       render: (text, record, index) => {
-        return record.type === 0 || record.type === 2 ? (
+        return record.type === 0 || record.type === 2 || record.type === 5 ? (
           <div>
             <Tag
               color='grey'
@@ -311,7 +313,7 @@ const LogsTable = () => {
       title: '模型',
       dataIndex: 'model_name',
       render: (text, record, index) => {
-        return record.type === 0 || record.type === 2 ? (
+        return record.type === 0 || record.type === 2 || record.type === 5 ? (
           <>
             <Tag
               color={stringToColor(text)}

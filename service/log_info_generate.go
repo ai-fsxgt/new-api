@@ -49,7 +49,7 @@ func GenerateAudioOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, 
 // RecordRelayErrorLog 记录一次失败的渠道调用；local 表示请求参数、余额等本地错误，不计入可用性统计
 func RecordRelayErrorLog(c *gin.Context, channelId int, modelName string, attemptStart time.Time,
 	err *dto.OpenAIErrorWithStatusCode, final bool, local bool) {
-	if common.IsClientDisconnectMessage(err.Error.Message) {
+	if c.Request.Context().Err() != nil || common.IsClientDisconnectMessage(err.Error.Message) {
 		return
 	}
 	// 非最终失败对客户端不可见，详细信息只保留给管理员
