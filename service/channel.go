@@ -12,6 +12,7 @@ import (
 	"one-api/model"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,14 +31,25 @@ func EnableChannel(channelId int) {
 	model.UpdateChannelStatusById(channelId, common.ChannelStatusEnabled, "")
 }
 
+const (
+	upstreamTokenReenableWindowSeconds = 10 * 60
+	upstreamTokenReenableMaxTimes      = 3
+)
+
+var upstreamTokenReenableLimiter common.InMemoryRateLimiter
+
+// 串行化搜索与启用，避免并发 401 同时看到停用状态而重复启用、重复计数
+var upstreamTokenReenableMutex sync.Mutex
+
 type upstreamTokenReenableSetting struct {
 	BaseURL     string `json:"base_url"`
 	UserID      int    `json:"user_id"`
 	AccessToken string `json:"access_token"`
+	Match       string `json:"match"`
 }
 
-// ReenableUpstreamToken 在上游 new-api 系统中重新启用渠道密钥对应的令牌；渠道未配置 token_reenable 时 configured 为 false
-func ReenableUpstreamToken(channel *model.Channel, groupExpression string) (configured bool, err error) {
+// ReenableUpstreamToken 在上游 new-api 系统中重新启用渠道密钥对应的令牌；渠道未配置 token_reenable 或错误信息不含 match 关键词时 matched 为 false
+func ReenableUpstreamToken(channel *model.Channel, errMessage string, groupExpression string) (matched bool, err error) {
 	var setting struct {
 		TokenReenable *upstreamTokenReenableSetting `json:"token_reenable"`
 	}
@@ -51,6 +63,14 @@ func ReenableUpstreamToken(channel *model.Channel, groupExpression string) (conf
 	if cfg == nil {
 		return false, nil
 	}
+	if cfg.Match == "" {
+		return false, fmt.Errorf("token_reenable 未配置 match 关键词")
+	}
+	if !strings.Contains(errMessage, cfg.Match) {
+		return false, nil
+	}
+	upstreamTokenReenableMutex.Lock()
+	defer upstreamTokenReenableMutex.Unlock()
 
 	key := strings.TrimSpace(channel.Key)
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
@@ -75,6 +95,17 @@ func ReenableUpstreamToken(channel *model.Channel, groupExpression string) (conf
 		}
 		if item.Status == common.TokenStatusEnabled {
 			return true, nil
+		}
+		upstreamTokenReenableLimiter.Init(common.RateLimitKeyExpirationDuration)
+		channelKey := strconv.Itoa(channel.Id)
+		if !upstreamTokenReenableLimiter.Request(channelKey, upstreamTokenReenableMaxTimes, upstreamTokenReenableWindowSeconds) {
+			// 超限期间每个窗口只通知一次，避免渠道未被禁用时持续刷屏
+			if upstreamTokenReenableLimiter.Request("notify:"+channelKey, 1, upstreamTokenReenableWindowSeconds) {
+				subject := fmt.Sprintf("通道「%s」（#%d）已停止自动启用上游令牌", channel.Name, channel.Id)
+				content := fmt.Sprintf("通道「%s」（#%d）%d 分钟内已自动启用上游令牌 %d 次，已停止自动启用，请排查违规内容来源", channel.Name, channel.Id, upstreamTokenReenableWindowSeconds/60, upstreamTokenReenableMaxTimes)
+				sendChannelStatusNotification(subject, content, groupExpression)
+			}
+			return true, fmt.Errorf("%d 分钟内自动启用次数已达上限 %d 次", upstreamTokenReenableWindowSeconds/60, upstreamTokenReenableMaxTimes)
 		}
 		body := fmt.Sprintf(`{"id":%d,"status":%d}`, item.Id, common.TokenStatusEnabled)
 		if _, err := callUpstreamTokenAPI(channel, cfg, http.MethodPut, baseURL+"/api/token/?status_only=true", body); err != nil {

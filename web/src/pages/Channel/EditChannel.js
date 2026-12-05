@@ -1905,6 +1905,7 @@ const EditChannel = (props) => {
                               base_url: 'https://your-upstream-console.com',
                               user_id: 1,
                               access_token: 'your_access_token',
+                              match: '内容违规',
                             },
                           }
                         : inputs.type === 45

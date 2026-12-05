@@ -412,9 +412,9 @@ func processChannelError(requestId string, group string, channelId int, channelT
 		channel, getErr := model.GetChannelById(channelId, true)
 		if getErr != nil {
 			common.LogError(ctx, fmt.Sprintf("get channel #%d failed: %s", channelId, getErr.Error()))
-		} else if configured, reErr := service.ReenableUpstreamToken(channel, group); reErr != nil {
+		} else if matched, reErr := service.ReenableUpstreamToken(channel, err.Error.Message, group); reErr != nil {
 			common.LogError(ctx, fmt.Sprintf("reenable upstream token failed (channel #%d): %s", channelId, reErr.Error()))
-		} else if configured {
+		} else if matched {
 			common.LogInfo(ctx, fmt.Sprintf("upstream token of channel #%d is enabled, skipping auto-disable", channelId))
 			return
 		}
