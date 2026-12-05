@@ -408,6 +408,18 @@ func processChannelError(requestId string, group string, channelId int, channelT
 		}
 	}
 
+	if err.StatusCode == http.StatusUnauthorized {
+		channel, getErr := model.GetChannelById(channelId, true)
+		if getErr != nil {
+			common.LogError(ctx, fmt.Sprintf("get channel #%d failed: %s", channelId, getErr.Error()))
+		} else if configured, reErr := service.ReenableUpstreamToken(channel, group); reErr != nil {
+			common.LogError(ctx, fmt.Sprintf("reenable upstream token failed (channel #%d): %s", channelId, reErr.Error()))
+		} else if configured {
+			common.LogInfo(ctx, fmt.Sprintf("upstream token of channel #%d is enabled, skipping auto-disable", channelId))
+			return
+		}
+	}
+
 	if service.ShouldDisableChannel(channelType, err) && autoBan {
 		// 检查是否还有其他可用渠道支持相同的模型
 		hasOtherChannels := model.HasOtherAvailableChannels(group, originalModel, channelId)

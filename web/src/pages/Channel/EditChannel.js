@@ -1866,7 +1866,10 @@ const EditChannel = (props) => {
             value={inputs.proxy_url}
             autoComplete='new-password'
           />
-          {(inputs.type === 8 || inputs.type === 20 || inputs.type === 45) && (
+          {(inputs.type === 8 ||
+            inputs.type === 20 ||
+            inputs.type === 44 ||
+            inputs.type === 45) && (
             <>
               <div style={{ marginTop: 10 }}>
                 <Typography.Text strong>{t('渠道额外设置')}：</Typography.Text>
@@ -1895,16 +1898,25 @@ const EditChannel = (props) => {
                   handleInputChange(
                     'setting',
                     JSON.stringify(
-                      inputs.type === 45
-                        ? { chatgpt_account_id: 'your_account_id' }
-                        : inputs.type === 20
-                          ? {
-                              provider: {
-                                order: ['Z.AI'],
-                                allow_fallbacks: false,
-                              },
-                            }
-                          : { force_format: true },
+                      inputs.type === 44
+                        ? {
+                            ...safeParseJSON(inputs.setting),
+                            token_reenable: {
+                              base_url: 'https://your-upstream-console.com',
+                              user_id: 1,
+                              access_token: 'your_access_token',
+                            },
+                          }
+                        : inputs.type === 45
+                          ? { chatgpt_account_id: 'your_account_id' }
+                          : inputs.type === 20
+                            ? {
+                                provider: {
+                                  order: ['Z.AI'],
+                                  allow_fallbacks: false,
+                                },
+                              }
+                            : { force_format: true },
                       null,
                       2,
                     ),

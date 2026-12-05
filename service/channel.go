@@ -1,12 +1,18 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"one-api/common"
 	relaymodel "one-api/dto"
 	"one-api/model"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // disable & notify
@@ -22,6 +28,102 @@ func DisableChannel(channelId int, channelName string, reason string, groupExpre
 
 func EnableChannel(channelId int) {
 	model.UpdateChannelStatusById(channelId, common.ChannelStatusEnabled, "")
+}
+
+type upstreamTokenReenableSetting struct {
+	BaseURL     string `json:"base_url"`
+	UserID      int    `json:"user_id"`
+	AccessToken string `json:"access_token"`
+}
+
+// ReenableUpstreamToken 在上游 new-api 系统中重新启用渠道密钥对应的令牌；渠道未配置 token_reenable 时 configured 为 false
+func ReenableUpstreamToken(channel *model.Channel, groupExpression string) (configured bool, err error) {
+	var setting struct {
+		TokenReenable *upstreamTokenReenableSetting `json:"token_reenable"`
+	}
+	if channel.Setting == "" {
+		return false, nil
+	}
+	if err := json.Unmarshal([]byte(channel.Setting), &setting); err != nil {
+		return false, fmt.Errorf("解析渠道设置失败: %w", err)
+	}
+	cfg := setting.TokenReenable
+	if cfg == nil {
+		return false, nil
+	}
+
+	key := strings.TrimSpace(channel.Key)
+	baseURL := strings.TrimRight(cfg.BaseURL, "/")
+	searchURL := fmt.Sprintf("%s/api/token/search?keyword=&token=%s&p=1&size=10", baseURL, url.QueryEscape(key))
+	data, err := callUpstreamTokenAPI(channel, cfg, http.MethodGet, searchURL, "")
+	if err != nil {
+		return true, fmt.Errorf("搜索上游令牌失败: %w", err)
+	}
+	var searchData struct {
+		Items []struct {
+			Id      int    `json:"id"`
+			KeyHint string `json:"key_hint"`
+			Status  int    `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &searchData); err != nil {
+		return true, fmt.Errorf("解析上游令牌搜索结果失败: %w", err)
+	}
+	for _, item := range searchData.Items {
+		if item.KeyHint == "" || !strings.HasSuffix(key, item.KeyHint) {
+			continue
+		}
+		if item.Status == common.TokenStatusEnabled {
+			return true, nil
+		}
+		body := fmt.Sprintf(`{"id":%d,"status":%d}`, item.Id, common.TokenStatusEnabled)
+		if _, err := callUpstreamTokenAPI(channel, cfg, http.MethodPut, baseURL+"/api/token/?status_only=true", body); err != nil {
+			return true, fmt.Errorf("启用上游令牌 #%d 失败: %w", item.Id, err)
+		}
+		subject := fmt.Sprintf("通道「%s」（#%d）上游令牌已自动重新启用", channel.Name, channel.Id)
+		content := fmt.Sprintf("通道「%s」（#%d）的上游令牌 #%d（原状态 %d）已自动重新启用", channel.Name, channel.Id, item.Id, item.Status)
+		sendChannelStatusNotification(subject, content, groupExpression)
+		return true, nil
+	}
+	return true, fmt.Errorf("上游未找到与渠道密钥匹配的令牌")
+}
+
+func callUpstreamTokenAPI(channel *model.Channel, cfg *upstreamTokenReenableSetting, method string, apiURL string, body string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, apiURL, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("new-api-user", strconv.Itoa(cfg.UserID))
+	req.Header.Set("Authorization", "Bearer "+cfg.AccessToken)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := GetHttpClientWithProxy(channel.GetProxyURL()).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status=%d body=%s", resp.StatusCode, string(respBody))
+	}
+	var result struct {
+		Success bool            `json:"success"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return nil, err
+	}
+	if !result.Success {
+		return nil, fmt.Errorf("%s", result.Message)
+	}
+	return result.Data, nil
 }
 
 func sendChannelStatusNotification(subject string, content string, groupExpression string) {
