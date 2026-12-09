@@ -31,15 +31,16 @@ func EnableChannel(channelId int) {
 	model.UpdateChannelStatusById(channelId, common.ChannelStatusEnabled, "")
 }
 
-const (
-	upstreamTokenReenableWindowSeconds = 10 * 60
-	upstreamTokenReenableMaxTimes      = 3
-)
+// 上游按账号限制 60 秒内只能启用一个令牌
+const upstreamTokenEnableInterval = 60 * time.Second
 
-var upstreamTokenReenableLimiter common.InMemoryRateLimiter
+type upstreamTokenAccount struct {
+	// 串行化同一账号的搜索与启用，避免并发 401 同时看到停用状态而重复启用
+	mu            sync.Mutex
+	lastEnabledAt time.Time
+}
 
-// 串行化搜索与启用，避免并发 401 同时看到停用状态而重复启用、重复计数
-var upstreamTokenReenableMutex sync.Mutex
+var upstreamTokenAccounts sync.Map
 
 type upstreamTokenReenableSetting struct {
 	BaseURL     string `json:"base_url"`
@@ -69,11 +70,13 @@ func ReenableUpstreamToken(channel *model.Channel, errMessage string, groupExpre
 	if !strings.Contains(errMessage, cfg.Match) {
 		return false, nil
 	}
-	upstreamTokenReenableMutex.Lock()
-	defer upstreamTokenReenableMutex.Unlock()
-
 	key := strings.TrimSpace(channel.Key)
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
+	value, _ := upstreamTokenAccounts.LoadOrStore(fmt.Sprintf("%s#%d", baseURL, cfg.UserID), &upstreamTokenAccount{})
+	account := value.(*upstreamTokenAccount)
+	account.mu.Lock()
+	defer account.mu.Unlock()
+
 	searchURL := fmt.Sprintf("%s/api/token/search?keyword=&token=%s&p=1&size=10", baseURL, url.QueryEscape(key))
 	data, err := callUpstreamTokenAPI(channel, cfg, http.MethodGet, searchURL, "")
 	if err != nil {
@@ -96,21 +99,14 @@ func ReenableUpstreamToken(channel *model.Channel, errMessage string, groupExpre
 		if item.Status == common.TokenStatusEnabled {
 			return true, nil
 		}
-		upstreamTokenReenableLimiter.Init(common.RateLimitKeyExpirationDuration)
-		channelKey := strconv.Itoa(channel.Id)
-		if !upstreamTokenReenableLimiter.Request(channelKey, upstreamTokenReenableMaxTimes, upstreamTokenReenableWindowSeconds) {
-			// 超限期间每个窗口只通知一次，避免渠道未被禁用时持续刷屏
-			if upstreamTokenReenableLimiter.Request("notify:"+channelKey, 1, upstreamTokenReenableWindowSeconds) {
-				subject := fmt.Sprintf("通道「%s」（#%d）已停止自动启用上游令牌", channel.Name, channel.Id)
-				content := fmt.Sprintf("通道「%s」（#%d）%d 分钟内已自动启用上游令牌 %d 次，已停止自动启用，请排查违规内容来源", channel.Name, channel.Id, upstreamTokenReenableWindowSeconds/60, upstreamTokenReenableMaxTimes)
-				sendChannelStatusNotification(subject, content, groupExpression)
-			}
-			return true, fmt.Errorf("%d 分钟内自动启用次数已达上限 %d 次", upstreamTokenReenableWindowSeconds/60, upstreamTokenReenableMaxTimes)
+		if wait := upstreamTokenEnableInterval - time.Since(account.lastEnabledAt); wait > 0 {
+			time.Sleep(wait)
 		}
 		body := fmt.Sprintf(`{"id":%d,"status":%d}`, item.Id, common.TokenStatusEnabled)
 		if _, err := callUpstreamTokenAPI(channel, cfg, http.MethodPut, baseURL+"/api/token/?status_only=true", body); err != nil {
 			return true, fmt.Errorf("启用上游令牌 #%d 失败: %w", item.Id, err)
 		}
+		account.lastEnabledAt = time.Now()
 		subject := fmt.Sprintf("通道「%s」（#%d）上游令牌已自动重新启用", channel.Name, channel.Id)
 		content := fmt.Sprintf("通道「%s」（#%d）的上游令牌 #%d（原状态 %d）已自动重新启用", channel.Name, channel.Id, item.Id, item.Status)
 		sendChannelStatusNotification(subject, content, groupExpression)
