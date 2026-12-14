@@ -70,14 +70,17 @@ func ReenableUpstreamToken(channel *model.Channel, errMessage string, groupExpre
 	if !strings.Contains(errMessage, cfg.Match) {
 		return false, nil
 	}
-	key := strings.TrimSpace(channel.Key)
+	// 上游 key_hint 为去掉 sk- 后密钥的前 4 位 + 后 4 位；搜索只用后 4 位，避免完整密钥出现在请求地址和日志中
+	key := strings.TrimPrefix(strings.TrimSpace(channel.Key), "sk-")
+	keySuffix := key[len(key)-4:]
+	keyHint := key[:4] + keySuffix
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 	value, _ := upstreamTokenAccounts.LoadOrStore(fmt.Sprintf("%s#%d", baseURL, cfg.UserID), &upstreamTokenAccount{})
 	account := value.(*upstreamTokenAccount)
 	account.mu.Lock()
 	defer account.mu.Unlock()
 
-	searchURL := fmt.Sprintf("%s/api/token/search?keyword=&token=%s&p=1&size=10", baseURL, url.QueryEscape(key))
+	searchURL := fmt.Sprintf("%s/api/token/search?keyword=&token=%s&p=1&size=10", baseURL, url.QueryEscape(keySuffix))
 	data, err := callUpstreamTokenAPI(channel, cfg, http.MethodGet, searchURL, "")
 	if err != nil {
 		return true, fmt.Errorf("搜索上游令牌失败: %w", err)
@@ -93,7 +96,7 @@ func ReenableUpstreamToken(channel *model.Channel, errMessage string, groupExpre
 		return true, fmt.Errorf("解析上游令牌搜索结果失败: %w", err)
 	}
 	for _, item := range searchData.Items {
-		if item.KeyHint == "" || !strings.HasSuffix(key, item.KeyHint) {
+		if item.KeyHint != keyHint {
 			continue
 		}
 		if item.Status == common.TokenStatusEnabled {
