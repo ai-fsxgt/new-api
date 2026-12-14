@@ -10,6 +10,7 @@ import (
 	"one-api/common"
 	relaymodel "one-api/dto"
 	"one-api/model"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,7 +131,12 @@ func callUpstreamTokenAPI(channel *model.Channel, cfg *upstreamTokenReenableSett
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := GetHttpClientWithProxy(channel.GetProxyURL()).Do(req)
+	// TOKEN_REENABLE_PROXY_URL 仅用于上游令牌管理接口，未配置时沿用渠道代理
+	proxyURL := strings.TrimSpace(os.Getenv("TOKEN_REENABLE_PROXY_URL"))
+	if proxyURL == "" {
+		proxyURL = channel.GetProxyURL()
+	}
+	resp, err := GetHttpClientWithProxy(proxyURL).Do(req)
 	if err != nil {
 		return nil, err
 	}
